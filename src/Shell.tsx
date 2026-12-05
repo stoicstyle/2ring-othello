@@ -17,6 +17,7 @@ interface RoomSession {
   last: { snapshot: MatchSnapshot; playerId: string | null } | null;
 }
 
+const ROOM_CONNECT_GRACE_MS = 5_000;
 const NO_ROOM = { subscribe: () => () => {}, getSnapshot: () => null };
 
 function openRoom(role: Launch["role"], code: string | null): RoomSession {
@@ -57,16 +58,17 @@ export default function Shell({ launch }: { launch: Launch }) {
 
   const snapshot = room?.snapshot ?? session?.last?.snapshot ?? null;
   const playerId = room?.playerId ?? session?.last?.playerId ?? null;
+  const lost = !room || room.status === "error" || room.roomCode === null;
   const projection: Projection = useMemo(() => session
     ? projectRoom({
       code: snapshot?.roomCode ?? session.knownCode,
       snapshot,
       playerId,
-      lost: !room || room.status === "error" || room.roomCode === null,
+      lost,
       origin: window.location.origin,
     })
     : projectCpu({ id: game.state.id, started: game.state.started, finished: game.state.finished, rules: game.state }),
-  [session, snapshot, playerId, room, game.state]);
+  [session, snapshot, playerId, lost, game.state]);
   const state = projection.payload;
 
   const actions: BridgeActions = {
@@ -102,7 +104,16 @@ export default function Shell({ launch }: { launch: Launch }) {
     bridge.current = created;
     return () => { created.dispose(); bridge.current = null; };
   }, [launch]);
-  useEffect(() => { bridge.current?.publish(projection); }, [projection]);
+  const [connectGraceOver, setConnectGraceOver] = useState(false);
+  const awaitingFirstSnapshot = session !== null && snapshot === null && !lost && !connectGraceOver;
+  useEffect(() => {
+    setConnectGraceOver(false);
+    if (!session) return;
+    const timer = setTimeout(() => setConnectGraceOver(true), ROOM_CONNECT_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [session]);
+  // A room without its first snapshot would publish a fake "waiting" seatless state, so hold it briefly.
+  useEffect(() => { if (!awaitingFirstSnapshot) bridge.current?.publish(projection); }, [projection, awaitingFirstSnapshot]);
   useEffect(() => { if (room?.rejection) bridge.current?.reportRejection(room.rejection.code); }, [room?.rejection]);
 
   useEffect(() => {
