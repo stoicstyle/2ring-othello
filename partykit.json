@@ -1,6 +1,6 @@
 {
   "$schema": "https://www.partykit.io/schema.json",
-  "name": "flip-buddies",
+  "name": "2ring-othello",
   "main": "party/server.ts",
   "parties": { "practice": "party/practice.ts" },
   "compatibilityDate": "2024-07-18",
