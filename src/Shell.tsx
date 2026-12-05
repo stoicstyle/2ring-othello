@@ -111,10 +111,12 @@ export default function Shell({ launch }: { launch: Launch }) {
   useEffect(() => {
     if (!session) return;
     const online = () => session.client.setOnline(navigator.onLine);
+    const detachPageLifecycle = session.client.attachPageLifecycle(window);
     online();
     window.addEventListener("online", online);
     window.addEventListener("offline", online);
     return () => {
+      detachPageLifecycle();
       window.removeEventListener("online", online);
       window.removeEventListener("offline", online);
     };

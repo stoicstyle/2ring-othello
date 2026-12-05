@@ -378,7 +378,9 @@ export class MultiplayerClient {
   }
   private sendCommand(type: ClientCommand['type'], payload?: number | { mode: GameMode } | { ability: Ability; target?: number }, heartbeat = false): void {
     const snapshot = this.state.snapshot;
-    if (!snapshot || !this.welcomed || this.state.status !== 'connected' || this.pendingRequest || !this.socket || this.socket.readyState !== 1) return;
+    if (!snapshot || !this.welcomed || this.state.status !== 'connected' || !this.socket || this.socket.readyState !== 1) return;
+    if (this.pendingRequest && (!this.pendingRequest.heartbeat || type === 'sync')) return;
+    clearTimeout(this.requestTimer);
     const requestId = randomHex(12);
     const command = { version: PROTOCOL_VERSION, type, requestId, matchId: snapshot.matchId, expectedRevision: snapshot.revision,
       ...(type === 'move' ? { index: payload } : typeof payload === 'object' ? payload : {}) };
@@ -475,6 +477,15 @@ export class MultiplayerClient {
       if (!keepError) this.update({ status: 'reconnecting', error: 'You are offline. We will reconnect when your connection returns.' });
     } else if (!this.suspended && this.state.status === 'reconnecting') this.connect();
   };
+  attachPageLifecycle(page: EventTarget): () => void {
+    const show = (event: Event) => { if ('persisted' in event && event.persisted === true) this.resume(); };
+    page.addEventListener('pagehide', this.suspend);
+    page.addEventListener('pageshow', show);
+    return () => {
+      page.removeEventListener('pagehide', this.suspend);
+      page.removeEventListener('pageshow', show);
+    };
+  }
   suspend = (): void => { this.suspended = true; this.closeSocket(); };
   resume = (): void => {
     const wasSuspended = this.suspended;
