@@ -109,7 +109,7 @@ export function deriveTrigger(prev: Projection | null, next: Projection): Trigge
   if (after.room.state === "opponent_left" && before.room.state !== "opponent_left") return "opponent_left";
   if (after.room.state === "playing" && (before.room.state === "waiting" || before.room.state === "opponent_left")) return "opponent_joined";
   if ((after.status === "finished" && before.status !== "finished") || (after.room.state === "ended" && before.room.state !== "ended")) return "game_over";
-  if (next.gameKey !== prev.gameKey) return "init";
+  if (next.gameKey !== prev.gameKey || (before.status === "idle" && after.status !== "idle")) return "init";
   // A second consecutive pass changes the board while status stays "pass".
   if (after.status === "pass" && (before.status !== "pass" || before.board !== after.board)) return "pass";
   return "move";

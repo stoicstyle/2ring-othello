@@ -142,6 +142,7 @@ describe("trigger derivation", () => {
 
   it("uses init for a new game key, pass for a pass, and move otherwise", () => {
     expect(deriveTrigger(cpu({ id: "a" }), cpu({ id: "b" }))).toBe("init");
+    expect(deriveTrigger(room(snapshot({ phase: "waiting" })), room(snapshot()))).toBe("init");
     expect(deriveTrigger(room(playing), cpu())).toBe("init");
     const afterBlack = applyMove(createBoard(), squareToIndex("D3"), 1);
     expect(deriveTrigger(cpu(), cpu({ board: afterBlack, turn: 2 }))).toBe("move");
@@ -194,6 +195,7 @@ describe("placement validation", () => {
     expect(code(cpu({ started: false }).payload, { square: "D3" })).toBe("not_started");
     expect(code(cpu({ finished: true, turn: null }).payload, { square: "D3" })).toBe("game_over");
     expect(code({ ...myTurn, room: { mode: "viewer", code: "ABC234", joinUrl: null, state: "waiting" } }, { square: "D3" })).toBe("room_waiting");
+    expect(code(room(snapshot({ phase: "waiting", players: [seat("host", 1)] })).payload, { square: "D3" })).toBe("room_waiting");
     expect(code(room(snapshot({ players: [seat("host", 1), seat("viewer", 2, false)] })).payload, { square: "D3" })).toBe("opponent_left");
     expect(code(room(snapshot(), "viewer").payload, { square: "D3" })).toBe("not_your_turn");
     const stuck = Array<number>(64).fill(0);

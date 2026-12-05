@@ -59,10 +59,10 @@ export function validatePlacement(state: OthelloPayload, input: unknown): Placem
   const raw = input !== null && typeof input === "object" ? (input as { square?: unknown }).square : undefined;
   const square = parseSquare(raw);
   if (!square) return reject("invalid_square", "square must match ^[A-H][1-8]$, for example D3.");
-  if (state.status === "idle") return reject("not_started", "No game is running. Call start_game or wait for the room match to start.");
-  if (state.status === "finished") return reject("game_over", "The game is over. Call start_game or create_room to play again.");
   if (state.room.state === "waiting") return reject("room_waiting", "The room is waiting for a viewer to join.");
   if (state.room.state === "opponent_left") return reject("opponent_left", "Your opponent disconnected. The match resumes if they return.");
+  if (state.status === "idle") return reject("not_started", "No game is running. Call start_game or wait for the room match to start.");
+  if (state.status === "finished") return reject("game_over", "The game is over. Call start_game or create_room to play again.");
   if (!state.isMyTurn) return reject("not_your_turn", "It is your opponent's turn.");
   if (!state.legalMoves.length) return reject("pass", "You have no legal moves and must pass.");
   if (!state.legalMoves.includes(square)) return reject("illegal_move", `${square} is not legal. Legal moves: ${state.legalMoves.join(", ")}.`);
