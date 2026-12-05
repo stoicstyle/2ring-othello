@@ -333,6 +333,18 @@ describe('multiplayer connection and command lifecycle', () => {
     expect(client.getSnapshot().error).toContain('two players');
   });
 
+  it('exposes the code of each rejected request', () => {
+    const socket = join();
+    client.move(26);
+    socket.reject('not-your-turn');
+    const first = client.getSnapshot().rejection;
+    expect(first).toEqual({ code: 'not-your-turn' });
+    client.move(26);
+    socket.reject('not-your-turn');
+    expect(client.getSnapshot().rejection).toEqual({ code: 'not-your-turn' });
+    expect(client.getSnapshot().rejection).not.toBe(first);
+  });
+
   it('tries a fresh code for a create collision, with a bounded number of attempts', () => {
     client.createRoom();
     for (let attempt = 0; attempt < 5; attempt++) {

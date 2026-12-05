@@ -16,6 +16,8 @@ export interface MultiplayerState {
   status: MultiplayerStatus;
   error: string | null;
   pending: boolean;
+  /** The latest server rejection of this client's request. A new object per rejection. */
+  rejection: { code: RejectionCode } | null;
 }
 export interface PartyEndpoint { host: string; protocol: "ws" | "wss" }
 
@@ -80,6 +82,13 @@ export function getSeatToken(): string {
   memoryToken ??= randomHex(32);
   try { localStorage.setItem(TOKEN_KEY, memoryToken); } catch { /* In-memory fallback. */ }
   return memoryToken;
+}
+/** Adopt a seat key carried by a private resume link, so a fresh profile reclaims its seat. */
+export function setSeatToken(token: string): boolean {
+  if (!/^[a-f0-9]{64}$/.test(token)) return false;
+  memoryToken = token;
+  try { localStorage.setItem(TOKEN_KEY, token); } catch { /* In-memory fallback. */ }
+  return true;
 }
 function createCode(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => alphabet[byte & 31]).join('');
@@ -166,7 +175,7 @@ export interface RoomSocket {
   removeEventListener(type: string, listener: EventListener): void;
 }
 type SocketFactory = (options: PartySocketOptions) => RoomSocket;
-const initialState: MultiplayerState = { roomCode: null, snapshot: null, playerId: null, status: 'idle', error: null, pending: false };
+const initialState: MultiplayerState = { roomCode: null, snapshot: null, playerId: null, status: 'idle', error: null, pending: false, rejection: null };
 
 /** Owns one authenticated room connection. Commands are never kept for later replay. */
 export class MultiplayerClient {
@@ -359,6 +368,7 @@ export class MultiplayerClient {
       return;
     }
     this.clearPending();
+    this.update({ rejection: { code: message.code } });
     const text = rejectionMessages[message.code];
     if (!this.welcomed || ['room-full', 'room-not-found', 'unauthorized'].includes(message.code)) {
       this.fail(text); return;
