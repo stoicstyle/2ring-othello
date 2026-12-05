@@ -566,3 +566,57 @@ describe("authoritative PartyKit rooms", () => {
     expect(black.snapshot.moveCount).toBe(1);
   });
 });
+
+describe("Viewer Match seat lock", () => {
+  it("seats exactly one opponent first-come, and a third visitor changes nothing", async () => {
+    const h = await harness();
+    const host = await h.connect();
+    await h.join(host, BLACK_TOKEN, true);
+    const viewer = await h.connect();
+    await h.join(viewer, WHITE_TOKEN, false);
+    expect(viewer.snapshot.players.map((player) => player.color)).toEqual([1, 2]);
+    await h.send(host, "ready");
+    await h.send(viewer, "ready");
+    await h.send(host, "move", { index: 19 });
+    const before = JSON.stringify([...h.storage.values.entries()]);
+    const seen = [host.messages.length, viewer.messages.length];
+    for (const token of ["c".repeat(64), "d".repeat(64)]) {
+      const intruder = await h.connect();
+      await h.join(intruder, token, false);
+      expect(intruder.rejection).toMatchObject({ code: "room-full" });
+      expect(intruder.messages.some((item) => item.type === "welcome" || item.type === "snapshot")).toBe(false);
+    }
+    expect(JSON.stringify([...h.storage.values.entries()])).toBe(before);
+    expect([host.messages.length, viewer.messages.length]).toEqual(seen);
+    expect(viewer.snapshot).toMatchObject({ revision: host.snapshot.revision, turn: 2, moveCount: 1 });
+  });
+
+  it("rejects a third visitor while the room still waits for ready", async () => {
+    const h = await harness();
+    const { black } = await h.pair(false);
+    const before = JSON.stringify([...h.storage.values.entries()]);
+    const intruder = await h.connect();
+    await h.join(intruder, "c".repeat(64), false);
+    expect(intruder.rejection).toMatchObject({ code: "room-full" });
+    expect(JSON.stringify([...h.storage.values.entries()])).toBe(before);
+    expect(black.snapshot.players).toHaveLength(2);
+  });
+
+  it("gives a reconnecting opponent the same seat and color within the grace period", async () => {
+    const h = await harness();
+    const { black, white } = await h.pair();
+    await h.send(black, "move", { index: 19 });
+    const seat = white.snapshot.players.find((player) => player.color === 2)!;
+    await h.server.onClose(white.connection);
+    expect(black.snapshot.players.find((player) => player.id === seat.id)).toMatchObject({ connected: false });
+    vi.setSystemTime(Date.now() + RECONNECT_GRACE_MS - 1);
+    await h.server.onAlarm();
+    const back = await h.connect();
+    await h.join(back, WHITE_TOKEN, false);
+    expect(back.messages.find((item) => item.type === "welcome")).toMatchObject({ playerId: seat.id });
+    expect(back.snapshot.players.find((player) => player.id === seat.id)).toMatchObject({ color: 2, connected: true });
+    expect(back.snapshot).toMatchObject({ phase: "playing", turn: 2, moveCount: 1 });
+    await h.send(back, "move", { index: 18 });
+    expect(black.snapshot.moveCount).toBe(2);
+  });
+});
