@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as Party from "partykit/server";
-import OthelloRoom, { MAX_ACCEPTED_REQUESTS } from "../party/server";
+import OthelloRoom, { MAX_ACCEPTED_REQUESTS, SESSION_IDLE_TIMEOUT_MS } from "../party/server";
 import { applyMove, createBoard, getLegalMoves, getNextTurn, getScore } from "../src/game/engine";
 import type { Player } from "../src/game/engine";
 import { createRulesGame, getRulesLegalMoves, playRulesMove, projectRulesGame, useRulesAbility, type Ability, type GameMode } from "../src/game/enhanced";
@@ -73,7 +73,16 @@ async function harness(storage = new MemoryStorage(), roomCode = "ABC234") {
     if (start) { await send(black, "ready"); await send(white, "ready"); }
     return { black, white };
   }
-  return { storage, server, connect, raw, join, send, pair };
+  async function advanceWithHeartbeats(duration: number, ...active: Socket[]) {
+    const end = Date.now() + duration;
+    for (let now = Date.now() + 18_000; now < end; now += 18_000) {
+      vi.setSystemTime(now);
+      if (storage.alarm !== null && storage.alarm <= now) await server.onAlarm();
+      for (const socket of active) await send(socket, "sync");
+    }
+    vi.setSystemTime(end);
+  }
+  return { storage, server, connect, raw, join, send, pair, advanceWithHeartbeats };
 }
 
 beforeEach(() => { requestNumber = 0; vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(1_800_000_000_000); });
@@ -119,7 +128,7 @@ describe("authoritative PartyKit rooms", () => {
       const { black, white } = await h.pair(false);
       if (expire) {
         await h.server.onClose(black.connection);
-        vi.setSystemTime(Date.now() + RECONNECT_GRACE_MS);
+        await h.advanceWithHeartbeats(RECONNECT_GRACE_MS, white);
         await h.server.onAlarm();
       } else await h.send(black, "leave");
       expect(white.snapshot.hostId).toBe(white.snapshot.players[0].id);
@@ -350,6 +359,7 @@ describe("authoritative PartyKit rooms", () => {
     for (let index = 0; index < MAX_ACCEPTED_REQUESTS; index++) {
       vi.setSystemTime(Date.now() + 1_000);
       await h.send(black, "set-mode", { mode: index % 2 ? "enhanced" : "classic" });
+      if (index % 18 === 0) await h.send(white, "sync");
     }
     const before = black.snapshot;
     const stored = h.storage.values.get("match-v2") as { accepted: { requestId: string }[] };
@@ -413,7 +423,7 @@ describe("authoritative PartyKit rooms", () => {
     expect(white.snapshot.players[0]).toMatchObject({ connected: false, disconnectedAt: Date.now() });
     await h.send(white, "move", { index: 19 });
     expect(white.rejection).toMatchObject({ code: "opponent-offline" });
-    vi.setSystemTime(Date.now() + RECONNECT_GRACE_MS - 1);
+    await h.advanceWithHeartbeats(RECONNECT_GRACE_MS - 1, white);
     const returned = await h.connect();
     await h.join(returned, BLACK_TOKEN, false);
     expect(returned.messages.find((item) => item.type === "welcome")).toMatchObject({ playerId: seatId });
@@ -424,13 +434,53 @@ describe("authoritative PartyKit rooms", () => {
     expect(white.snapshot.phase).toBe("playing");
   });
 
+  it("closes a silent connection and broadcasts its disconnected seat at the alarm", async () => {
+    const h = await harness();
+    const { black, white } = await h.pair();
+    const timeoutAt = Date.now() + SESSION_IDLE_TIMEOUT_MS;
+    const seat = white.snapshot.players[1];
+
+    await h.advanceWithHeartbeats(SESSION_IDLE_TIMEOUT_MS - 1, black);
+    expect(white.closed).toBeNull();
+    expect(black.snapshot.players[1].connected).toBe(true);
+    expect(h.storage.alarm).toBe(timeoutAt);
+
+    vi.setSystemTime(timeoutAt);
+    await h.server.onAlarm();
+    expect(white.closed?.code).toBe(1000);
+    expect(black.snapshot.phase).toBe("playing");
+    expect(black.snapshot.players[1]).toMatchObject({ id: seat.id, connected: false, disconnectedAt: timeoutAt });
+    const disconnectRevision = black.snapshot.revision;
+    await h.server.onClose(white.connection);
+    expect(black.snapshot.revision).toBe(disconnectRevision);
+
+    await h.advanceWithHeartbeats(RECONNECT_GRACE_MS, black);
+    await h.server.onAlarm();
+    expect(black.snapshot.result).toEqual({ winner: 1, reason: "disconnect" });
+  });
+
+  it("keeps heartbeating connections online and counts another tab on the same seat", async () => {
+    const h = await harness();
+    const { black, white } = await h.pair();
+    const otherTab = await h.connect();
+    await h.join(otherTab, WHITE_TOKEN, false);
+
+    await h.advanceWithHeartbeats(SESSION_IDLE_TIMEOUT_MS * 3, black, otherTab);
+    await h.server.onAlarm();
+    expect(white.closed?.code).toBe(1000);
+    expect(black.closed).toBeNull();
+    expect(otherTab.closed).toBeNull();
+    expect(black.snapshot.players.every(player => player.connected)).toBe(true);
+    expect(black.messages.filter(message => message.type === "snapshot" && message.snapshot.players.some(player => !player.connected))).toHaveLength(0);
+  });
+
   it("awards a disconnect win only to a connected opponent; otherwise the match is abandoned", async () => {
     for (const disconnectBoth of [false, true]) {
       const h = await harness();
       const { black, white } = await h.pair();
       await h.server.onClose(black.connection);
       if (disconnectBoth) await h.server.onClose(white.connection);
-      vi.setSystemTime(Date.now() + RECONNECT_GRACE_MS);
+      await h.advanceWithHeartbeats(RECONNECT_GRACE_MS, ...(disconnectBoth ? [] : [white]));
       await h.server.onAlarm();
       const saved = [...h.storage.values.values()][0] as { snapshot: MatchSnapshot };
       expect(saved.snapshot.phase).toBe("finished");
@@ -522,10 +572,10 @@ describe("authoritative PartyKit rooms", () => {
     expect(pending.closed?.reason).toBe("Join timed out");
     expect(black.closed).toBeNull();
     await h.server.onClose(black.connection);
-    vi.setSystemTime(Date.now() + RECONNECT_GRACE_MS);
+    await h.advanceWithHeartbeats(RECONNECT_GRACE_MS, white);
     await h.server.onAlarm();
     expect(white.snapshot.players).toHaveLength(1);
-    vi.setSystemTime(Date.now() + 30 * 60_000);
+    await h.advanceWithHeartbeats(30 * 60_000, white);
     await h.server.onAlarm();
     expect(white.messages.at(-1)).toMatchObject({ type: "left" });
     expect(h.storage.values.size).toBe(0);
@@ -602,14 +652,15 @@ describe("Viewer Match seat lock", () => {
     expect(black.snapshot.players).toHaveLength(2);
   });
 
-  it("gives a reconnecting opponent the same seat and color within the grace period", async () => {
+  it("gives a silent opponent the same seat and color on reconnect within the grace period", async () => {
     const h = await harness();
     const { black, white } = await h.pair();
     await h.send(black, "move", { index: 19 });
     const seat = white.snapshot.players.find((player) => player.color === 2)!;
-    await h.server.onClose(white.connection);
+    await h.advanceWithHeartbeats(SESSION_IDLE_TIMEOUT_MS, black);
+    await h.server.onAlarm();
     expect(black.snapshot.players.find((player) => player.id === seat.id)).toMatchObject({ connected: false });
-    vi.setSystemTime(Date.now() + RECONNECT_GRACE_MS - 1);
+    await h.advanceWithHeartbeats(RECONNECT_GRACE_MS - 1, black);
     await h.server.onAlarm();
     const back = await h.connect();
     await h.join(back, WHITE_TOKEN, false);

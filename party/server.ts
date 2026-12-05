@@ -10,6 +10,7 @@ type RoomConnection = Pick<Party.Connection, "id" | "send" | "close">;
 
 const STORAGE_KEY = "match-v2";
 const JOIN_TIMEOUT_MS = 10_000;
+export const SESSION_IDLE_TIMEOUT_MS = 45_000;
 const WAITING_TTL_MS = 30 * 60_000;
 const PLAYING_TTL_MS = 2 * 60 * 60_000;
 const FINISHED_TTL_MS = 30 * 60_000;
@@ -39,6 +40,7 @@ interface Session {
   connection: RoomConnection;
   playerId: string | null;
   joinDeadline: number;
+  lastMessageAt: number;
   windowStarted: number;
   messages: number;
   pendingMessages: number;
@@ -169,7 +171,7 @@ export default class OthelloRoom implements Party.Server {
         return;
       }
       const now = Date.now();
-      this.sessions.set(connection.id, { connection, playerId: null, joinDeadline: now + JOIN_TIMEOUT_MS, windowStarted: now, messages: 0, pendingMessages: 0 });
+      this.sessions.set(connection.id, { connection, playerId: null, joinDeadline: now + JOIN_TIMEOUT_MS, lastMessageAt: now, windowStarted: now, messages: 0, pendingMessages: 0 });
       await this.scheduleAlarm();
     });
   }
@@ -178,6 +180,7 @@ export default class OthelloRoom implements Party.Server {
     const session = this.sessions.get(connection.id);
     if (!session) return Promise.resolve();
     const now = Date.now();
+    if (now < this.sessionDeadline(session)) session.lastMessageAt = now;
     if (now - session.windowStarted >= 10_000) {
       session.windowStarted = now;
       session.messages = 0;
@@ -225,22 +228,9 @@ export default class OthelloRoom implements Party.Server {
   }
 
   onClose(connection: RoomConnection) {
-    // Complete the WebSocket close handshake, including abrupt reloads.
-    try { connection.close(1000, "Connection closed"); } catch { /* Already closed. */ }
     return this.serial(async () => {
       const session = this.sessions.get(connection.id);
-      this.sessions.delete(connection.id);
-      if (session?.playerId && this.record && !this.hasConnectedSeat(session.playerId)) {
-        const next = structuredClone(this.record);
-        const player = next.snapshot.players.find((item) => item.id === session.playerId);
-        if (player?.connected) {
-          player.connected = false;
-          player.disconnectedAt = Date.now();
-          this.touch(next);
-          await this.save(next);
-          this.broadcast();
-        }
-      }
+      if (session) await this.disconnect(session, "Connection closed");
       await this.scheduleAlarm();
     });
   }
@@ -288,8 +278,24 @@ export default class OthelloRoom implements Party.Server {
     if (session.playerId) this.sendSnapshot(session);
   }
 
-  private hasConnectedSeat(playerId: string) {
-    return [...this.sessions.values()].some((session) => session.playerId === playerId);
+  private async disconnect(session: Session, reason: string) {
+    const { playerId, connection } = session;
+    const hasOtherConnection = playerId !== null && [...this.sessions.values()].some((other) => other !== session && other.playerId === playerId);
+    let seatChanged = false;
+    if (playerId && this.record && !hasOtherConnection) {
+      const next = structuredClone(this.record);
+      const player = next.snapshot.players.find((item) => item.id === playerId);
+      if (player?.connected) {
+        player.connected = false;
+        player.disconnectedAt = Date.now();
+        this.touch(next);
+        await this.save(next);
+        seatChanged = true;
+      }
+    }
+    this.sessions.delete(connection.id);
+    try { connection.close(1000, reason); } catch { /* Already closed. */ }
+    if (seatChanged) this.broadcast();
   }
 
   private touch(next: StoredMatch) {
@@ -516,10 +522,17 @@ export default class OthelloRoom implements Party.Server {
     for (const player of next.snapshot.players) player.wantsRematch = false;
   }
 
+  private sessionDeadline(session: Session) {
+    return session.playerId ? session.lastMessageAt + SESSION_IDLE_TIMEOUT_MS : session.joinDeadline;
+  }
+
   private async expire() {
     const now = Date.now();
     for (const [id, session] of this.sessions) {
-      if (!session.playerId && session.joinDeadline <= now) {
+      if (this.sessionDeadline(session) > now) continue;
+      if (session.playerId) {
+        await this.disconnect(session, "Session timed out");
+      } else {
         this.sessions.delete(id);
         session.connection.close(4001, "Join timed out");
       }
@@ -570,7 +583,7 @@ export default class OthelloRoom implements Party.Server {
   }
 
   private async scheduleAlarm() {
-    const deadlines = [...this.sessions.values()].filter((session) => !session.playerId).map((session) => session.joinDeadline);
+    const deadlines = [...this.sessions.values()].map((session) => this.sessionDeadline(session));
     if (this.record) {
       deadlines.push(this.record.expiresAt);
       if (this.record.snapshot.phase !== "finished") {
