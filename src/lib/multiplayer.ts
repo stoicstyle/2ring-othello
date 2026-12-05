@@ -16,6 +16,8 @@ export interface MultiplayerState {
   status: MultiplayerStatus;
   error: string | null;
   pending: boolean;
+  /** The latest server rejection of this client's request. A new object per rejection. */
+  rejection: { code: RejectionCode } | null;
 }
 export interface PartyEndpoint { host: string; protocol: "ws" | "wss" }
 
@@ -80,6 +82,13 @@ export function getSeatToken(): string {
   memoryToken ??= randomHex(32);
   try { localStorage.setItem(TOKEN_KEY, memoryToken); } catch { /* In-memory fallback. */ }
   return memoryToken;
+}
+/** Adopt a seat key carried by a private resume link, so a fresh profile reclaims its seat. */
+export function setSeatToken(token: string): boolean {
+  if (!/^[a-f0-9]{64}$/.test(token)) return false;
+  memoryToken = token;
+  try { localStorage.setItem(TOKEN_KEY, token); } catch { /* In-memory fallback. */ }
+  return true;
 }
 function createCode(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => alphabet[byte & 31]).join('');
@@ -166,7 +175,7 @@ export interface RoomSocket {
   removeEventListener(type: string, listener: EventListener): void;
 }
 type SocketFactory = (options: PartySocketOptions) => RoomSocket;
-const initialState: MultiplayerState = { roomCode: null, snapshot: null, playerId: null, status: 'idle', error: null, pending: false };
+const initialState: MultiplayerState = { roomCode: null, snapshot: null, playerId: null, status: 'idle', error: null, pending: false, rejection: null };
 
 /** Owns one authenticated room connection. Commands are never kept for later replay. */
 export class MultiplayerClient {
@@ -359,6 +368,7 @@ export class MultiplayerClient {
       return;
     }
     this.clearPending();
+    this.update({ rejection: { code: message.code } });
     const text = rejectionMessages[message.code];
     if (!this.welcomed || ['room-full', 'room-not-found', 'unauthorized'].includes(message.code)) {
       this.fail(text); return;
@@ -366,9 +376,11 @@ export class MultiplayerClient {
     this.update({ error: text });
     if (message.code === 'stale-revision') this.sendCommand('sync');
   }
-  private sendCommand(type: ClientCommand['type'], payload?: number | { mode: GameMode } | { ability: Ability; target?: number }, heartbeat = false): void {
+  private sendCommand(type: ClientCommand['type'], payload?: number | { mode: GameMode } | { ability: Ability; target?: number }, heartbeat = false): boolean {
     const snapshot = this.state.snapshot;
-    if (!snapshot || !this.welcomed || this.state.status !== 'connected' || this.pendingRequest || !this.socket || this.socket.readyState !== 1) return;
+    if (!snapshot || !this.welcomed || this.state.status !== 'connected' || !this.socket || this.socket.readyState !== 1) return false;
+    if (this.pendingRequest && (!this.pendingRequest.heartbeat || type === 'sync')) return false;
+    clearTimeout(this.requestTimer);
     const requestId = randomHex(12);
     const command = { version: PROTOCOL_VERSION, type, requestId, matchId: snapshot.matchId, expectedRevision: snapshot.revision,
       ...(type === 'move' ? { index: payload } : typeof payload === 'object' ? payload : {}) };
@@ -381,10 +393,10 @@ export class MultiplayerClient {
         this.stopHeartbeat();
         this.update({ status: 'reconnecting', error: 'Connection lost. This action was not sent.' });
         this.waitForConnection();
-        return;
+        return false;
       }
     }
-    catch { this.clearPending(); this.update({ error: 'This action was not sent. Check your connection and try again.' }); return; }
+    catch { this.clearPending(); this.update({ error: 'This action was not sent. Check your connection and try again.' }); return false; }
     this.requestTimer = setTimeout(() => {
       if (this.pendingRequest?.id !== requestId) return;
       this.clearPending();
@@ -393,6 +405,7 @@ export class MultiplayerClient {
       this.update({ error: 'The reply took too long. Your board is being updated.' });
       this.sendCommand('sync');
     }, REQUEST_TIMEOUT);
+    return true;
   }
   createRoom = (mode: GameMode = 'classic'): void => {
     if (mode !== 'classic' && mode !== 'enhanced') return;
@@ -434,7 +447,8 @@ export class MultiplayerClient {
     if (ability === 'corner' && (![0, 7, 56, 63].includes(target!) || snapshot.board[target!] !== 0)) return;
     this.sendCommand('ability', { ability, ...(target !== undefined ? { target } : {}) });
   };
-  move = (index: number): void => { if (integer(index, 0, 63)) this.sendCommand('move', index); };
+  /** False when the move was not sent, so the caller can fail at once instead of waiting. */
+  move = (index: number): boolean => integer(index, 0, 63) && this.sendCommand('move', index);
   surrender = (): void => { this.sendCommand('surrender'); };
   rematch = (): void => { this.sendCommand('rematch'); };
   leave = (): void => {
@@ -465,6 +479,15 @@ export class MultiplayerClient {
       if (!keepError) this.update({ status: 'reconnecting', error: 'You are offline. We will reconnect when your connection returns.' });
     } else if (!this.suspended && this.state.status === 'reconnecting') this.connect();
   };
+  attachPageLifecycle(page: EventTarget): () => void {
+    const show = (event: Event) => { if ('persisted' in event && event.persisted === true) this.resume(); };
+    page.addEventListener('pagehide', this.suspend);
+    page.addEventListener('pageshow', show);
+    return () => {
+      page.removeEventListener('pagehide', this.suspend);
+      page.removeEventListener('pageshow', show);
+    };
+  }
   suspend = (): void => { this.suspended = true; this.closeSocket(); };
   resume = (): void => {
     const wasSuspended = this.suspended;

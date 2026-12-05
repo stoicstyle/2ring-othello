@@ -9,7 +9,11 @@ import { applyCpuAction, freshCpuGame, restoreCpuGame, undoCpuGame } from "./cpu
 export type { Difficulty } from "../game/engine";
 
 export function useGame(active: boolean, sound: boolean) {
-  const [saved, setState] = useState(() => restoreCpuGame(readStored<unknown>("flip.game", null)) ?? freshCpuGame());
+  const [saved, setState] = useState(() => {
+    const restored = restoreCpuGame(readStored<unknown>("flip.game", null));
+    // The client offers Classic only, so a restored Enhanced game is discarded.
+    return restored?.rules.mode === "classic" ? restored : freshCpuGame();
+  });
   const [selected, setSelected] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const previous = useRef(saved);

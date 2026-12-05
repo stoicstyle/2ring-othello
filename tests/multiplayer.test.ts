@@ -44,12 +44,13 @@ class Socket extends EventTarget implements RoomSocket {
   readyState = 0;
   sent: Record<string, unknown>[] = [];
   closed = false;
+  closeCode: number | undefined;
   sendResult = true;
   send(data: string): boolean {
     if (this.sendResult) this.sent.push(JSON.parse(data));
     return this.sendResult;
   }
-  close(): void { this.closed = true; this.readyState = 3; }
+  close(code?: number): void { this.closeCode = code; this.closed = true; this.readyState = 3; }
   reconnect(): void { this.readyState = 0; }
   open(): void { this.readyState = 1; this.dispatchEvent(new Event('open')); }
   disconnect(code = 1006): void {
@@ -123,10 +124,10 @@ describe('multiplayer connection and command lifecycle', () => {
   let sockets: Socket[];
   let options: PartySocketOptions[];
   const current = () => sockets.at(-1)!;
-  function join(): Socket {
+  function join(state?: MatchSnapshot): Socket {
     client.joinRoom('ABC234');
     const socket = current();
-    socket.open(); socket.welcome();
+    socket.open(); socket.welcome(state);
     return socket;
   }
 
@@ -333,6 +334,18 @@ describe('multiplayer connection and command lifecycle', () => {
     expect(client.getSnapshot().error).toContain('two players');
   });
 
+  it('exposes the code of each rejected request', () => {
+    const socket = join();
+    client.move(26);
+    socket.reject('not-your-turn');
+    const first = client.getSnapshot().rejection;
+    expect(first).toEqual({ code: 'not-your-turn' });
+    client.move(26);
+    socket.reject('not-your-turn');
+    expect(client.getSnapshot().rejection).toEqual({ code: 'not-your-turn' });
+    expect(client.getSnapshot().rejection).not.toBe(first);
+  });
+
   it('tries a fresh code for a create collision, with a bounded number of attempts', () => {
     client.createRoom();
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -392,6 +405,31 @@ describe('multiplayer connection and command lifecycle', () => {
     expect(client.getSnapshot().status).toBe('connected');
   });
 
+  it('closes normally on pagehide and reclaims the same seat on a persisted pageshow', () => {
+    const page = new EventTarget();
+    const socket = join();
+    const detach = client.attachPageLifecycle(page);
+
+    page.dispatchEvent(new Event('pagehide'));
+    expect(socket.closed).toBe(true);
+    expect(socket.closeCode).toBe(1000);
+    expect(socket.sent.map(command => command.type)).toEqual(['join']);
+    expect(client.getSnapshot()).toMatchObject({ roomCode: 'ABC234', playerId: 'black-seat' });
+
+    page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }));
+    expect(sockets).toHaveLength(1);
+    page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    expect(sockets).toHaveLength(2);
+    current().open();
+    expect(current().sent[0]).toMatchObject({ type: 'join', token, create: false });
+    current().welcome();
+    expect(client.getSnapshot()).toMatchObject({ status: 'connected', playerId: 'black-seat' });
+
+    detach();
+    page.dispatchEvent(new Event('pagehide'));
+    expect(current().closed).toBe(false);
+  });
+
   it('clears all client timeouts when a pending room is suspended', () => {
     const socket = join(); client.ready();
     expect(vi.getTimerCount()).toBeGreaterThan(0);
@@ -447,6 +485,25 @@ describe('multiplayer connection and command lifecycle', () => {
     socket.ack();
     expect(client.getSnapshot()).toMatchObject({ status: 'connected', pending: false, error });
     expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('sends a move during a heartbeat and waits for the move acknowledgement', () => {
+    const game = createRulesGame('enhanced');
+    const socket = join(enhancedSnapshot(game));
+    vi.advanceTimersByTime(18_000);
+    const heartbeatId = socket.sent.at(-1)?.requestId;
+    expect(socket.sent.at(-1)?.type).toBe('sync');
+
+    vi.advanceTimersByTime(1_000);
+    client.move(19);
+    expect(socket.sent.map(command => command.type)).toEqual(['join', 'sync', 'move']);
+    expect(socket.sent.at(-1)).toMatchObject({ index: 19, expectedRevision: 1 });
+    socket.ack(enhancedSnapshot(game), heartbeatId);
+    vi.advanceTimersByTime(7_000);
+    expect(client.getSnapshot()).toMatchObject({ status: 'connected', pending: true });
+
+    socket.ack(enhancedSnapshot(playRulesMove(game, 19), 2, 1));
+    expect(client.getSnapshot()).toMatchObject({ pending: false, snapshot: { moveCount: 1 } });
   });
 
   it('does not send a heartbeat while a player action is pending', () => {
