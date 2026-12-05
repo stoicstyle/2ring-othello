@@ -376,10 +376,10 @@ export class MultiplayerClient {
     this.update({ error: text });
     if (message.code === 'stale-revision') this.sendCommand('sync');
   }
-  private sendCommand(type: ClientCommand['type'], payload?: number | { mode: GameMode } | { ability: Ability; target?: number }, heartbeat = false): void {
+  private sendCommand(type: ClientCommand['type'], payload?: number | { mode: GameMode } | { ability: Ability; target?: number }, heartbeat = false): boolean {
     const snapshot = this.state.snapshot;
-    if (!snapshot || !this.welcomed || this.state.status !== 'connected' || !this.socket || this.socket.readyState !== 1) return;
-    if (this.pendingRequest && (!this.pendingRequest.heartbeat || type === 'sync')) return;
+    if (!snapshot || !this.welcomed || this.state.status !== 'connected' || !this.socket || this.socket.readyState !== 1) return false;
+    if (this.pendingRequest && (!this.pendingRequest.heartbeat || type === 'sync')) return false;
     clearTimeout(this.requestTimer);
     const requestId = randomHex(12);
     const command = { version: PROTOCOL_VERSION, type, requestId, matchId: snapshot.matchId, expectedRevision: snapshot.revision,
@@ -393,10 +393,10 @@ export class MultiplayerClient {
         this.stopHeartbeat();
         this.update({ status: 'reconnecting', error: 'Connection lost. This action was not sent.' });
         this.waitForConnection();
-        return;
+        return false;
       }
     }
-    catch { this.clearPending(); this.update({ error: 'This action was not sent. Check your connection and try again.' }); return; }
+    catch { this.clearPending(); this.update({ error: 'This action was not sent. Check your connection and try again.' }); return false; }
     this.requestTimer = setTimeout(() => {
       if (this.pendingRequest?.id !== requestId) return;
       this.clearPending();
@@ -405,6 +405,7 @@ export class MultiplayerClient {
       this.update({ error: 'The reply took too long. Your board is being updated.' });
       this.sendCommand('sync');
     }, REQUEST_TIMEOUT);
+    return true;
   }
   createRoom = (mode: GameMode = 'classic'): void => {
     if (mode !== 'classic' && mode !== 'enhanced') return;
@@ -446,7 +447,8 @@ export class MultiplayerClient {
     if (ability === 'corner' && (![0, 7, 56, 63].includes(target!) || snapshot.board[target!] !== 0)) return;
     this.sendCommand('ability', { ability, ...(target !== undefined ? { target } : {}) });
   };
-  move = (index: number): void => { if (integer(index, 0, 63)) this.sendCommand('move', index); };
+  /** False when the move was not sent, so the caller can fail at once instead of waiting. */
+  move = (index: number): boolean => integer(index, 0, 63) && this.sendCommand('move', index);
   surrender = (): void => { this.sendCommand('surrender'); };
   rematch = (): void => { this.sendCommand('rematch'); };
   leave = (): void => {

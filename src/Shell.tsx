@@ -80,9 +80,7 @@ export default function Shell({ launch }: { launch: Launch }) {
     },
     move: (index) => {
       if (!session) { game.move(index); return true; }
-      if (session.client.getSnapshot().status !== "connected") return false;
-      session.client.move(index);
-      return true;
+      return session.client.move(index);
     },
   };
   const latestActions = useRef(actions);

@@ -106,7 +106,7 @@ export function createOthelloBridge(options: BridgeOptions): OthelloBridge {
     registrations.delete(name);
   }
 
-  function wait(timeoutMs: number, timeout: ToolFailure, settle: Waiter["settle"], onServerRejection = false): Promise<OthelloStateEvent> {
+  function wait(timeoutMs: number, timeout: ToolFailure, settle: Waiter["settle"], onServerRejection = false, cancel?: AbortSignal): Promise<OthelloStateEvent> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { waiters.delete(waiter); reject(timeout); }, timeoutMs);
       const done = () => { clearTimeout(timer); waiters.delete(waiter); };
@@ -116,6 +116,7 @@ export function createOthelloBridge(options: BridgeOptions): OthelloBridge {
         reject: (failure) => { done(); reject(failure); },
       };
       waiters.add(waiter);
+      cancel?.addEventListener("abort", () => waiter.reject(cancel.reason as ToolFailure), { once: true });
     });
   }
 
@@ -161,13 +162,12 @@ export function createOthelloBridge(options: BridgeOptions): OthelloBridge {
   const placePiece = (input: unknown) => serial(() => guarded(async (before) => {
     const placement = validatePlacement(before, input);
     if (!placement.ok) throw new ToolFailure(placement.code, placement.message);
+    const unsent = new AbortController();
     const moved = wait(timeouts.move, new ToolFailure("timeout", `${placement.square} was not confirmed within 5 seconds.`),
-      (event) => event.room.state === "ended" ? new ToolFailure("room_ended", "The room ended before the move was confirmed.")
-        : event.board !== before.board && event.board[placement.index] !== "." ? event : null, true);
-    if (!options.actions.move(placement.index)) {
-      moved.catch(() => undefined);
-      throw new ToolFailure("not_connected", "The room connection is reconnecting. Call get_state and retry.");
-    }
+      (event) => event.board !== before.board && event.board[placement.index] !== "." ? event
+        : event.room.state === "ended" ? new ToolFailure("room_ended", "The room ended before the move was confirmed.")
+        : null, true, unsent.signal);
+    if (!options.actions.move(placement.index)) unsent.abort(new ToolFailure("not_connected", "The room connection is not ready to send the move. Call get_state and retry."));
     return moved;
   }));
 

@@ -256,6 +256,30 @@ describe("tool execution", () => {
     expect(result).toMatchObject({ isError: true, structuredContent: { code: "not_connected" } });
   });
 
+  it("resolves a Viewer Match move that ends the game, and fails room_ended when the room ends without the move", async () => {
+    const seats: MatchSnapshot["players"] = [
+      { id: "host", name: "Host", styleId: "classic", color: 1, connected: true, ready: true, wantsRematch: false, disconnectedAt: null },
+      { id: "viewer", name: "Viewer", styleId: "panda", color: 2, connected: true, ready: true, wantsRematch: false, disconnectedAt: null },
+    ];
+    const live = room({ phase: "playing", players: seats, rules: { ...projectRulesGame(createRulesGame("classic")), turn: 1 }, turn: 1 });
+    const played = createRulesGame("classic").board.slice();
+    played[19] = 1;
+    played[27] = 1;
+    const finished = room({ phase: "finished", players: seats, board: played, rules: { ...projectRulesGame(createRulesGame("classic")), board: played, turn: null }, turn: null });
+    let next: Projection = finished;
+    const { bridge, context } = setup("dynamic", new MemoryStorage(), { move: () => { queueMicrotask(() => bridge.publish(next)); return true; } });
+    bridge.publish(live);
+    const won = await context.call("place_piece", { square: "D3" });
+    expect(won.isError).toBeUndefined();
+    expect(won.structuredContent).toMatchObject({ status: "finished", room: { state: "ended" }, trigger: "game_over" });
+    expect((won.structuredContent as OthelloStateEvent).board[19]).toBe("B");
+
+    next = room({ phase: "playing", players: seats, rules: { ...projectRulesGame(createRulesGame("classic")), turn: 1 }, turn: 1 }, true);
+    bridge.publish(live);
+    const lostRoom = await context.call("place_piece", { square: "D3" });
+    expect(lostRoom).toMatchObject({ isError: true, structuredContent: { code: "room_ended" } });
+  });
+
   it("starts a fresh CPU game and returns its published state", async () => {
     const { context, events, host, publish } = setup();
     publish();

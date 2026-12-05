@@ -51,10 +51,11 @@ also sets `isError: true` and returns `{ code, message, state }`.
 | `create_room` | `{}` | `{ code, joinUrl, state }`. Returns the live room if one exists. Fails with `room_unavailable` after 10 s. |
 | `place_piece` | `{ square }` | The state after the board shows the move. |
 
-`place_piece` rejects with `invalid_square`, `not_started`, `game_over`,
-`room_waiting`, `opponent_left`, `not_your_turn`, `pass`, or `illegal_move`, in
-that order. It can also fail with `server_rejected` (with `serverCode`) or
-`timeout` (5 s). In dynamic mode the tool exists only while it is your turn
+`place_piece` rejects with `invalid_square`, `room_waiting`, `opponent_left`,
+`not_started`, `game_over`, `not_your_turn`, `pass`, or `illegal_move`, in that
+order. It can also fail with `not_connected` (the room socket cannot send now),
+`room_ended` (the room ended before the move landed), `server_rejected` (with
+`serverCode`), or `timeout` (5 s). In dynamic mode the tool exists only while it is your turn
 and you have a legal move, and its `enum` lists those moves. The page validates
 every call against the live state, because the browser does not enforce the
 `enum`.
