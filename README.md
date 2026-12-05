@@ -14,6 +14,74 @@ Built with **React 19, TypeScript, Vite, and Three.js**. The live game uses
 for local development and alternative hosting.
 The source code and original game artwork and music use the [MIT license](LICENSE).
 
+## 2ring WebMCP contract
+
+This fork (`2ring-othello`) serves a one-screen, Classic-only Othello page that
+the 2ring AI streamer plays from a cloud browser. The page has no navigation.
+It shows the board, the score, whose turn it is, a status line, and, in a room,
+the Room Code and join URL.
+
+### Query parameters
+
+| Parameter | Effect |
+| --- | --- |
+| none | Host role. The page registers the WebMCP tools and plays against the CPU. |
+| `join=CODE` | Viewer role. The page joins room `CODE` and readies itself. It registers no tools. |
+| `host=CODE` | Host role that rejoins room `CODE`. The host page sets this after `create_room`. |
+| `sound=on` | Enables music and sound effects. Audio is muted by default. |
+| `enum=static` | Registers `place_piece` once with all 64 squares. The default is dynamic. |
+
+A private resume link `/?host=CODE#seat=TOKEN` restores the host seat in a fresh
+browser profile. The page stores the token and removes the fragment from the
+address bar. The token never appears in `joinUrl` or in the push payload.
+
+### Tools
+
+The host registers the tools on `document.modelContext` (or
+`navigator.modelContext`). Each tool returns
+`{ content: [{ type: "text", text: JSON }], structuredContent }`. A rejection
+also sets `isError: true` and returns `{ code, message, state }`.
+
+| Tool | Input | Result |
+| --- | --- | --- |
+| `get_state` | `{}` | The current state event. Read-only. |
+| `start_game` | `{}` | Leaves any room and starts a Classic CPU game. You play black. |
+| `create_room` | `{}` | `{ code, joinUrl, resumeUrl, state }`. Returns the live room if one exists. Fails with `room_unavailable` after 10 s. |
+| `place_piece` | `{ square }` | The state after the board shows the move. |
+
+`place_piece` rejects with `invalid_square`, `not_started`, `game_over`,
+`room_waiting`, `opponent_left`, `not_your_turn`, `pass`, or `illegal_move`, in
+that order. It can also fail with `server_rejected` (with `serverCode`) or
+`timeout` (5 s). In dynamic mode the tool exists only while it is your turn
+and you have a legal move, and its `enum` lists those moves. The page validates
+every call against the live state, because the browser does not enforce the
+`enum`.
+
+### Push event
+
+Both roles publish the state relative to the local seat. Each change sets
+`window.__2RING_OTHELLO_STATE__` and dispatches
+`new CustomEvent("2ring:othello:state", { detail })`.
+
+```ts
+{
+  stateVersion: number;            // strictly increasing, kept across reloads
+  board: string;                   // 64 chars, row-major A1..H8, "B" | "W" | "."
+  score: { black: number; white: number };
+  myColor: "black" | "white" | null;
+  currentTurn: "black" | "white" | null;
+  isMyTurn: boolean;
+  legalMoves: string[];            // e.g. ["D3", "C4"], sorted by index
+  status: "idle" | "playing" | "pass" | "finished";
+  room: { mode: "cpu" | "viewer"; code: string | null; joinUrl: string | null;
+          state: "none" | "waiting" | "playing" | "opponent_left" | "ended" };
+  observedAtMs: number;
+  trigger: "init" | "move" | "pass" | "room_created" | "opponent_joined" | "opponent_left" | "game_over";
+}
+```
+
+Square `A1` is engine index 0, `H1` is 7, `A2` is 8, and `H8` is 63.
+
 ## Features
 
 - **Two game modes:** Classic Othello or Enhanced with earned Undo, Shield,
