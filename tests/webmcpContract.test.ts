@@ -100,7 +100,7 @@ describe("state projection", () => {
 
   it("derives the room state from seats, relative to my seat", () => {
     expect(room(snapshot({ phase: "waiting", turn: null, startedAt: null, players: [seat("host", 1)] })).payload).toMatchObject({ room: { state: "waiting" }, status: "idle", myColor: "black", currentTurn: null });
-    expect(room(snapshot({ phase: "waiting", turn: null, startedAt: null })).payload).toMatchObject({ room: { state: "playing" }, status: "idle" });
+    expect(room(snapshot({ phase: "waiting", turn: null, startedAt: null })).payload).toMatchObject({ room: { state: "waiting" }, status: "idle" });
     expect(room(snapshot()).payload).toMatchObject({ room: { state: "playing" }, status: "playing", isMyTurn: true, legalMoves: ["D3", "C4", "F5", "E6"] });
     expect(room(snapshot(), "viewer").payload).toMatchObject({ myColor: "white", currentTurn: "black", isMyTurn: false, legalMoves: [] });
     expect(room(snapshot({ players: [seat("host", 1), seat("viewer", 2, false)] })).payload).toMatchObject({ room: { state: "opponent_left" }, isMyTurn: false, legalMoves: [], status: "playing" });
@@ -133,6 +133,11 @@ describe("trigger derivation", () => {
     expect(deriveTrigger(room(playing), room(gone))).toBe("opponent_left");
     expect(deriveTrigger(room(waiting), room(playing))).toBe("opponent_joined");
     expect(deriveTrigger(room(gone), room(playing))).toBe("opponent_joined");
+    const seatedNotReady = snapshot({ phase: "waiting", turn: null, startedAt: null });
+    expect(deriveTrigger(room(seatedNotReady), room(playing))).toBe("opponent_joined");
+    expect(room(playing).payload).toMatchObject({ status: "playing", isMyTurn: true });
+    expect(deriveTrigger(room(gone), room(waiting))).toBe("opponent_left");
+    expect(deriveTrigger(room(playing), room(waiting))).toBe("opponent_left");
   });
 
   it("reports game over when the status finishes or the room ends", () => {
@@ -142,7 +147,6 @@ describe("trigger derivation", () => {
 
   it("uses init for a new game key, pass for a pass, and move otherwise", () => {
     expect(deriveTrigger(cpu({ id: "a" }), cpu({ id: "b" }))).toBe("init");
-    expect(deriveTrigger(room(snapshot({ phase: "waiting" })), room(snapshot()))).toBe("init");
     expect(deriveTrigger(room(playing), cpu())).toBe("init");
     const afterBlack = applyMove(createBoard(), squareToIndex("D3"), 1);
     expect(deriveTrigger(cpu(), cpu({ board: afterBlack, turn: 2 }))).toBe("move");

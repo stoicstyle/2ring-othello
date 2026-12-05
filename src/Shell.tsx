@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import GameBoard from "./components/GameBoard";
 import { configureGameAudio, startGameAudio, unlockGameAudio } from "./lib/gameAudio";
-import { MultiplayerClient, getSeatToken, resolvePartyHost, type MultiplayerState } from "./lib/multiplayer";
+import { MultiplayerClient, resolvePartyHost, type MultiplayerState } from "./lib/multiplayer";
 import { MusicPlayer } from "./lib/music";
 import { useGame } from "./lib/useGame";
 import type { MatchSnapshot } from "./game/protocol";
@@ -35,11 +35,8 @@ function browserStorage(): Storage | null {
 
 function statusLine(state: OthelloPayload, role: Launch["role"], room: MultiplayerState | null, cpuThinking: boolean): string {
   const { black, white } = state.score;
-  if (state.room.state === "ended" && state.status !== "finished") return "Room ended.";
-  if (state.status === "finished") {
-    const result = black === white ? "Draw" : `${black > white ? "Black" : "White"} wins`;
-    return state.room.state === "ended" && room?.error && !room.snapshot ? `Room ended. ${room.error}` : `${result} ${black}-${white}.`;
-  }
+  if (state.room.state === "ended" && room?.snapshot?.phase !== "finished") return room?.error ? `Room ended. ${room.error}` : "Room ended.";
+  if (state.status === "finished") return `${black === white ? "Draw" : `${black > white ? "Black" : "White"} wins`} ${black}-${white}.`;
   if (state.room.state === "waiting") return room?.snapshot ? (role === "host" ? "Waiting for a viewer to join." : "Waiting for the host.") : "Connecting to the room.";
   if (state.room.state === "opponent_left") return "Opponent disconnected. Waiting for them to return.";
   if (state.status === "idle") return state.room.mode === "cpu" ? "Press New game to start." : "Starting the match.";
@@ -81,7 +78,12 @@ export default function Shell({ launch }: { launch: Launch }) {
       session?.client.leave();
       setSession(openRoom("host", null));
     },
-    move: (index) => (session ? session.client.move(index) : game.move(index)),
+    move: (index) => {
+      if (!session) { game.move(index); return true; }
+      if (session.client.getSnapshot().status !== "connected") return false;
+      session.client.move(index);
+      return true;
+    },
   };
   const latestActions = useRef(actions);
   latestActions.current = actions;
@@ -94,7 +96,6 @@ export default function Shell({ launch }: { launch: Launch }) {
       now: Date.now,
       enumMode: launch.enumMode,
       origin: window.location.origin,
-      seatToken: getSeatToken,
       actions: {
         startGame: () => latestActions.current.startGame(),
         createRoom: () => latestActions.current.createRoom(),
@@ -104,12 +105,11 @@ export default function Shell({ launch }: { launch: Launch }) {
     bridge.current = created;
     return () => { created.dispose(); bridge.current = null; };
   }, [launch]);
-  const [connectGraceOver, setConnectGraceOver] = useState(false);
-  const awaitingFirstSnapshot = session !== null && snapshot === null && !lost && !connectGraceOver;
+  const [graceOverFor, setGraceOverFor] = useState<RoomSession | null>(null);
+  const awaitingFirstSnapshot = session !== null && snapshot === null && !lost && graceOverFor !== session;
   useEffect(() => {
-    setConnectGraceOver(false);
     if (!session) return;
-    const timer = setTimeout(() => setConnectGraceOver(true), ROOM_CONNECT_GRACE_MS);
+    const timer = setTimeout(() => setGraceOverFor(session), ROOM_CONNECT_GRACE_MS);
     return () => clearTimeout(timer);
   }, [session]);
   // A room without its first snapshot would publish a fake "waiting" seatless state, so hold it briefly.

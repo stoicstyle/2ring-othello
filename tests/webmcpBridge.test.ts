@@ -64,13 +64,13 @@ function setup(enumMode: EnumMode = "dynamic", storage = new MemoryStorage(), ac
   const host = new CpuHost();
   let clock = 1_000;
   const bridge = createOthelloBridge({
-    modelContext: context, storage, enumMode, origin: ORIGIN, seatToken: () => SEAT,
+    modelContext: context, storage, enumMode, origin: ORIGIN,
     dispatch: (detail) => events.push(detail),
     now: () => clock++,
     actions: {
       startGame: () => { host.id = `game-${Number(host.id.slice(5)) + 1}`; host.board = createBoard(); host.turn = 1; host.passed = null; host.started = true; bridge.publish(host.projection()); },
       createRoom: () => undefined,
-      move: (index) => { host.play(index); queueMicrotask(() => bridge.publish(host.projection())); },
+      move: (index) => { host.play(index); queueMicrotask(() => bridge.publish(host.projection())); return true; },
       ...actions,
     },
   });
@@ -150,7 +150,7 @@ describe("publishing the push state", () => {
     expect(findModelContext({}, nav)).toBe(nav.modelContext);
     expect(findModelContext({ modelContext: null }, { modelContext: null })).toBeNull();
     const events: OthelloStateEvent[] = [];
-    const bridge = createOthelloBridge({ modelContext: null, storage: null, enumMode: "dynamic", origin: ORIGIN, seatToken: () => SEAT, dispatch: (e) => events.push(e), now: () => 1, actions: { startGame() {}, createRoom() {}, move() {} } });
+    const bridge = createOthelloBridge({ modelContext: null, storage: null, enumMode: "dynamic", origin: ORIGIN, dispatch: (e) => events.push(e), now: () => 1, actions: { startGame() {}, createRoom() {}, move: () => true } });
     bridge.publish(new CpuHost().projection());
     expect(events).toHaveLength(1);
   });
@@ -233,7 +233,7 @@ describe("tool execution", () => {
 
   it("reports a server rejection with the server code", async () => {
     let bridgeRef: ReturnType<typeof setup>["bridge"] | null = null;
-    const { bridge, context, publish } = setup("dynamic", new MemoryStorage(), { move: () => queueMicrotask(() => bridgeRef!.reportRejection("not-your-turn")) });
+    const { bridge, context, publish } = setup("dynamic", new MemoryStorage(), { move: () => { queueMicrotask(() => bridgeRef!.reportRejection("not-your-turn")); return true; } });
     bridgeRef = bridge;
     publish();
     const result = await context.call("place_piece", { square: "D3" });
@@ -242,11 +242,18 @@ describe("tool execution", () => {
 
   it("times out when the board never reflects the move", async () => {
     vi.useFakeTimers();
-    const { context, publish } = setup("dynamic", new MemoryStorage(), { move: () => undefined });
+    const { context, publish } = setup("dynamic", new MemoryStorage(), { move: () => true });
     publish();
     const pending = context.call("place_piece", { square: "D3" });
     await vi.advanceTimersByTimeAsync(5_000);
     expect((await pending).structuredContent).toMatchObject({ code: "timeout" });
+  });
+
+  it("fails place_piece at once as not_connected when the room cannot send the move", async () => {
+    const { context, publish } = setup("dynamic", new MemoryStorage(), { move: () => false });
+    publish();
+    const result = await context.call("place_piece", { square: "D3" });
+    expect(result).toMatchObject({ isError: true, structuredContent: { code: "not_connected" } });
   });
 
   it("starts a fresh CPU game and returns its published state", async () => {
@@ -271,7 +278,6 @@ describe("tool execution", () => {
     expect(created.structuredContent).toEqual({
       code: "ABC234",
       joinUrl: `${ORIGIN}/?join=ABC234`,
-      resumeUrl: `${ORIGIN}/?host=ABC234#seat=${SEAT}`,
       state: bridge.current(),
     });
     expect(bridge.current()).toMatchObject({ trigger: "room_created", room: { state: "waiting", code: "ABC234" } });

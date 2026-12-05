@@ -17,7 +17,8 @@ export interface StorageLike { getItem(key: string): string | null; setItem(key:
 export interface BridgeActions {
   startGame(): void;
   createRoom(): void;
-  move(index: number): void;
+  /** False when the move could not be sent, for example while the room socket reconnects. */
+  move(index: number): boolean;
 }
 export interface BridgeOptions {
   modelContext: ModelContextLike | null;
@@ -26,7 +27,6 @@ export interface BridgeOptions {
   now(): number;
   enumMode: EnumMode;
   origin: string;
-  seatToken(): string;
   actions: BridgeActions;
   timeouts?: Partial<Record<"start" | "room" | "move", number>>;
 }
@@ -38,7 +38,7 @@ export interface OthelloBridge {
   dispose(): void;
 }
 
-type FailureCode = PlacementRejection | "timeout" | "room_unavailable" | "server_rejected" | "not_ready" | "disposed";
+type FailureCode = PlacementRejection | "timeout" | "room_unavailable" | "server_rejected" | "not_ready" | "disposed" | "not_connected" | "room_ended";
 class ToolFailure extends Error {
   constructor(readonly code: FailureCode, message: string, readonly extra: Record<string, unknown> = {}) { super(message); }
 }
@@ -59,8 +59,11 @@ export function windowDispatcher(target: Window): (detail: OthelloStateEvent) =>
 }
 
 export function findModelContext(doc: unknown, nav: unknown): ModelContextLike | null {
-  const candidate = (doc as { modelContext?: unknown } | undefined)?.modelContext ?? (nav as { modelContext?: unknown } | undefined)?.modelContext;
-  return candidate && typeof (candidate as ModelContextLike).registerTool === "function" ? candidate as ModelContextLike : null;
+  const usable = (owner: unknown) => {
+    const candidate = (owner as { modelContext?: unknown } | undefined)?.modelContext;
+    return candidate && typeof (candidate as ModelContextLike).registerTool === "function" ? candidate as ModelContextLike : null;
+  };
+  return usable(doc) ?? usable(nav);
 }
 
 export function createOthelloBridge(options: BridgeOptions): OthelloBridge {
@@ -143,7 +146,6 @@ export function createOthelloBridge(options: BridgeOptions): OthelloBridge {
     const roomResult = (event: OthelloStateEvent) => ({
       code: event.room.code,
       joinUrl: event.room.joinUrl,
-      resumeUrl: `${options.origin}/?host=${event.room.code}#seat=${options.seatToken()}`,
       state: event,
     });
     if (before.room.mode === "viewer" && before.room.code && LIVE_ROOM.has(before.room.state)) return roomResult(before);
@@ -160,8 +162,12 @@ export function createOthelloBridge(options: BridgeOptions): OthelloBridge {
     const placement = validatePlacement(before, input);
     if (!placement.ok) throw new ToolFailure(placement.code, placement.message);
     const moved = wait(timeouts.move, new ToolFailure("timeout", `${placement.square} was not confirmed within 5 seconds.`),
-      (event) => event.board !== before.board && event.board[placement.index] !== "." ? event : null, true);
-    options.actions.move(placement.index);
+      (event) => event.room.state === "ended" ? new ToolFailure("room_ended", "The room ended before the move was confirmed.")
+        : event.board !== before.board && event.board[placement.index] !== "." ? event : null, true);
+    if (!options.actions.move(placement.index)) {
+      moved.catch(() => undefined);
+      throw new ToolFailure("not_connected", "The room connection is reconnecting. Call get_state and retry.");
+    }
     return moved;
   }));
 

@@ -29,7 +29,7 @@ export function parseLaunch(href: string): { launch: Launch; seatToken: string |
       sound: params.get("sound") === "on",
       enumMode: params.get("enum") === "static" ? "static" : "dynamic",
     },
-    seatToken: seat && /^[a-f0-9]{64}$/.test(seat) ? seat : null,
+    seatToken: role === "host" && seat && /^[a-f0-9]{64}$/.test(seat) ? seat : null,
     cleanHref: fragment.has("seat") ? url.href : null,
   };
 }

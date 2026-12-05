@@ -86,8 +86,9 @@ export function projectRoom({ code: knownCode, snapshot, playerId, lost, origin 
   const code = snapshot?.roomCode ?? knownCode;
   const state: RoomState = lost || snapshot?.phase === "finished" ? "ended"
     : !opponent ? "waiting"
-    : opponent.connected ? "playing"
-    : "opponent_left";
+    : !opponent.connected ? "opponent_left"
+    : snapshot!.phase === "playing" ? "playing"
+    : "waiting";
   const phase: Phase = state === "ended" ? "finished" : snapshot?.phase === "playing" ? "active" : "idle";
   const room: RoomView = { mode: "viewer", code, joinUrl: code ? joinUrlFor(origin, code) : null, state };
   return {
@@ -107,6 +108,7 @@ export function deriveTrigger(prev: Projection | null, next: Projection): Trigge
   const after = next.payload;
   if (after.room.code !== null && after.room.code !== before.room.code) return "room_created";
   if (after.room.state === "opponent_left" && before.room.state !== "opponent_left") return "opponent_left";
+  if (after.room.state === "waiting" && (before.room.state === "playing" || before.room.state === "opponent_left")) return "opponent_left";
   if (after.room.state === "playing" && (before.room.state === "waiting" || before.room.state === "opponent_left")) return "opponent_joined";
   if ((after.status === "finished" && before.status !== "finished") || (after.room.state === "ended" && before.room.state !== "ended")) return "game_over";
   if (next.gameKey !== prev.gameKey || (before.status === "idle" && after.status !== "idle")) return "init";

@@ -29,7 +29,7 @@ export const START_GAME_TOOL: ToolSpec = {
 };
 export const CREATE_ROOM_TOOL: ToolSpec = {
   name: "create_room",
-  description: "Create a Viewer Match room for exactly one viewer, or return the live room you are already in. Returns the Room Code, the public join URL, a private resume URL for this host, and the state.",
+  description: "Create a Viewer Match room for exactly one viewer, or return the live room you are already in. Returns the Room Code, the public join URL to share with viewers, and the state.",
   inputSchema: NO_INPUT,
 };
 

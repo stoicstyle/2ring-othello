@@ -31,9 +31,11 @@ the Room Code and join URL.
 | `sound=on` | Enables music and sound effects. Audio is muted by default. |
 | `enum=static` | Registers `place_piece` once with all 64 squares. The default is dynamic. |
 
-A private resume link `/?host=CODE#seat=TOKEN` restores the host seat in a fresh
-browser profile. The page stores the token and removes the fragment from the
-address bar. The token never appears in `joinUrl` or in the push payload.
+A host link `/?host=CODE#seat=TOKEN` restores the host seat in a fresh browser
+profile. The token is the host page's `localStorage` value `flip.multiplayerSeat`;
+read it out of band (for example over CDP) and never pass it through a tool
+result. The page stores the token and removes the fragment from the address bar.
+The token never appears in a tool result, `joinUrl`, or the push payload.
 
 ### Tools
 
@@ -46,7 +48,7 @@ also sets `isError: true` and returns `{ code, message, state }`.
 | --- | --- | --- |
 | `get_state` | `{}` | The current state event. Read-only. |
 | `start_game` | `{}` | Leaves any room and starts a Classic CPU game. You play black. |
-| `create_room` | `{}` | `{ code, joinUrl, resumeUrl, state }`. Returns the live room if one exists. Fails with `room_unavailable` after 10 s. |
+| `create_room` | `{}` | `{ code, joinUrl, state }`. Returns the live room if one exists. Fails with `room_unavailable` after 10 s. |
 | `place_piece` | `{ square }` | The state after the board shows the move. |
 
 `place_piece` rejects with `invalid_square`, `not_started`, `game_over`,
