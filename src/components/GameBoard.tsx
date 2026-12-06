@@ -23,6 +23,7 @@ import {
 } from "../animation/expressions";
 import type { ExpressionState } from "../animation/expressions";
 import type { Expression } from "../styles/expressions";
+import { boardCellAriaLabel, boardGridAriaLabel } from "../ui/messages";
 
 export type GameBoardProps = {
   board: number[];
@@ -1120,7 +1121,7 @@ export default function GameBoard(props: GameBoardProps) {
       />
       <div
         role="grid"
-        aria-label={props.targetMode ? `Othello board. Choose a highlighted tile for ${props.targetMode === "shield" ? "your shield" : "your corner claim"}. Use arrow keys, then Enter or Space.` : "Othello board. Use arrow keys to move between tiles. Press Enter or Space to select a legal move or make a pill jump."}
+        aria-label={boardGridAriaLabel(props.targetMode)}
         aria-rowcount={8}
         aria-colcount={8}
         style={{
@@ -1155,7 +1156,15 @@ export default function GameBoard(props: GameBoardProps) {
                   data-cell={cellName(index)}
                   data-target={target || undefined}
                   data-fury={!webgl && furyMove?.placedAt === index ? "attacker" : undefined}
-                  aria-label={`${cellName(index)}, ${value ? (isDark(value) ? "black piece, make it jump" : "white piece, make it jump") : "empty"}${legal ? ", legal move" : ""}${target ? `, choose for ${props.targetMode}` : ""}${shield ? `, shielded for ${shield.owner === 1 ? "black" : "white"}` : ""}${corner ? `, reserved for ${corner.owner === 1 ? "black" : "white"}` : ""}`}
+                  aria-label={boardCellAriaLabel({
+                    cell: cellName(index),
+                    value,
+                    legal,
+                    target,
+                    targetMode: props.targetMode,
+                    shieldOwner: shield?.owner ?? null,
+                    cornerOwner: corner?.owner ?? null,
+                  })}
                   aria-selected={selected}
                   aria-disabled={!legal && !target && !value}
                   aria-rowindex={row + 1}

@@ -135,19 +135,19 @@ export function isMatchSnapshot(value: unknown): value is MatchSnapshot {
 }
 
 const rejectionMessages: Record<RejectionCode, string> = {
-  'invalid-request': 'This request could not be used. Update the board and try again.',
-  'invalid-move': 'That tile cannot capture a pill. Select a highlighted tile.',
-  'stale-revision': 'The board changed. Your board is being updated.',
-  'not-your-turn': 'Please wait for your turn.',
-  'not-playing': 'The match is not in progress.',
-  'unauthorized': 'Your seat could not be restored. Leave this room and join again.',
-  'room-full': 'This room already has two players. Create a new room to play.',
-  'room-not-found': 'This room does not exist. Check the room code or create a room.',
-  'room-exists': 'That room code is already in use. Please create another room.',
-  'opponent-offline': 'Your friend is reconnecting. Play resumes when they return.',
-  'rate-limited': 'Please wait a moment before you try again.',
-  'not-host': 'The room host chooses Classic or Enhanced before the match starts.',
-  'invalid-ability': 'Use an earned ability at the start of your turn and choose a valid target.',
+  'invalid-request': 'リクエストを処理できませんでした。盤面を更新してもう一度お試しください。',
+  'invalid-move': 'そのマスには置けません。ハイライトされたマスを選んでください。',
+  'stale-revision': '盤面が更新されました。最新の状態に同期しています。',
+  'not-your-turn': '相手の番です。自分の番までお待ちください。',
+  'not-playing': '現在、対局中ではありません。',
+  'unauthorized': '席を復元できませんでした。ルームに入り直してください。',
+  'room-full': 'このルームは満室です（対戦は2人まで）。新しいルームを作成してください。',
+  'room-not-found': 'ルームが見つかりません。ルームコードを確認してください。',
+  'room-exists': 'そのルームコードはすでに使われています。別のルームを作成してください。',
+  'opponent-offline': '相手が再接続中です。戻り次第、対局を再開します。',
+  'rate-limited': '操作が短時間に集中しました。少し待ってからもう一度お試しください。',
+  'not-host': '対局開始前のモード変更はホストのみ行えます。',
+  'invalid-ability': 'アビリティは自分の番の最初に、有効な対象を選んで使ってください。',
 };
 export function parseServerMessage(data: unknown): ServerMessage | null {
   if (typeof data !== 'string' || data.length > 30_000) return null;
@@ -248,18 +248,18 @@ export class MultiplayerClient {
     if (this.connectionTimer !== undefined) return;
     this.connectionTimer = setTimeout(() => {
       this.connectionTimer = undefined;
-      this.fail('The room could not be reached. Check your connection, then select Try again.');
+      this.fail('ルームに接続できませんでした。通信環境を確認してからもう一度お試しください。');
     }, CONNECTION_TIMEOUT);
   }
   private connect(): void {
     this.closeSocket();
     if (!this.state.roomCode || this.suspended) return;
     if (!this.online) {
-      this.update({ status: 'reconnecting', error: 'You are offline. We will reconnect when your connection returns.' });
+      this.update({ status: 'reconnecting', error: 'オフラインです。接続が戻ると自動で再接続します。' });
       return;
     }
     if (!this.endpoint) {
-      this.fail('Online play is not set up on this site yet. The site owner must connect the PartyKit server.');
+      this.fail('オンライン対戦サーバーが設定されていません。');
       return;
     }
     this.leaving = false;
@@ -270,7 +270,7 @@ export class MultiplayerClient {
         maxEnqueuedMessages: 0, minReconnectionDelay: 500, maxReconnectionDelay: 3_000, connectionTimeout: 8_000,
         shouldReconnectOnClose: event => event.code !== 4001 && event.code !== 4003,
       });
-    } catch { this.fail('The room could not be opened. Check your connection, then select Try again.'); return; }
+    } catch { this.fail('ルームを開けませんでした。通信環境を確認してからもう一度お試しください。'); return; }
     this.socket = socket;
     const open: EventListener = () => {
       if (this.socket !== socket) return;
@@ -283,7 +283,7 @@ export class MultiplayerClient {
         socket.send(JSON.stringify({ version: PROTOCOL_VERSION, type: 'join', requestId: this.joinRequest,
           token: this.seatToken(), name: this.profile.name, styleId: this.profile.styleId, create: this.createIntent,
           ...(this.createIntent ? { mode: this.createMode } : {}) }));
-      } catch { this.fail('The room could not be joined. Select Try again.'); }
+      } catch { this.fail('ルームに参加できませんでした。もう一度お試しください。'); }
     };
     const message: EventListener = event => {
       if (this.socket !== socket) return;
@@ -296,8 +296,8 @@ export class MultiplayerClient {
       this.stopHeartbeat();
       this.clearPending();
       const code = (event as CloseEvent).code;
-      if (code === 4001 || code === 4003) { this.fail('The server closed this connection. Close any extra game tabs, then select Try again.'); return; }
-      this.update({ status: 'reconnecting', error: 'Connection lost. We are reconnecting to your seat.' });
+      if (code === 4001 || code === 4003) { this.fail('サーバーから接続が閉じられました。他のタブを閉じてからもう一度お試しください。'); return; }
+      this.update({ status: 'reconnecting', error: '接続が切れました。元の席に再接続しています。' });
       this.waitForConnection();
     };
     const error: EventListener = () => {
@@ -305,7 +305,7 @@ export class MultiplayerClient {
       this.welcomed = false;
       this.stopHeartbeat();
       this.clearPending();
-      this.update({ status: 'reconnecting', error: 'The room could not be reached. We are trying again.' });
+      this.update({ status: 'reconnecting', error: 'ルームに接続できません。再接続を試しています。' });
       this.waitForConnection();
     };
     const events: [string, EventListener][] = [['open', open], ['message', message], ['close', closed], ['error', error]];
@@ -325,7 +325,7 @@ export class MultiplayerClient {
   }
   private receive(data: unknown): void {
     const message = parseServerMessage(data);
-    if (!message) { this.fail('The room sent data this version cannot read. Reload the page to update the game.'); return; }
+    if (!message) { this.fail('サーバーから読み取れないデータを受信しました。ページを再読み込みしてください。'); return; }
     // The server also sends this when the room expires or the same seat leaves in another tab.
     if (message.type === 'left') { if (this.leaving || this.welcomed) this.finishLeave(); return; }
     if (message.type === 'welcome') {
@@ -391,18 +391,18 @@ export class MultiplayerClient {
         this.clearPending();
         this.welcomed = false;
         this.stopHeartbeat();
-        this.update({ status: 'reconnecting', error: 'Connection lost. This action was not sent.' });
+        this.update({ status: 'reconnecting', error: '接続が切れ、この手は送信されませんでした。' });
         this.waitForConnection();
         return false;
       }
     }
-    catch { this.clearPending(); this.update({ error: 'This action was not sent. Check your connection and try again.' }); return false; }
+    catch { this.clearPending(); this.update({ error: '送信に失敗しました。通信環境を確認してもう一度お試しください。' }); return false; }
     this.requestTimer = setTimeout(() => {
       if (this.pendingRequest?.id !== requestId) return;
       this.clearPending();
       if (this.leaving) { this.finishLeave(); return; }
       if (type === 'sync') { this.retry(); return; }
-      this.update({ error: 'The reply took too long. Your board is being updated.' });
+      this.update({ error: '応答に時間がかかっています。盤面を同期しています。' });
       this.sendCommand('sync');
     }, REQUEST_TIMEOUT);
     return true;
@@ -420,10 +420,10 @@ export class MultiplayerClient {
   };
   joinRoom = (input: string): void => {
     const code = normalizeRoomCode(input);
-    if (!code) { this.update({ error: 'Enter a six-character room code or paste an invite link.' }); return; }
+    if (!code) { this.update({ error: '6文字のルームコードまたは参加URLを入力してください。' }); return; }
     if (this.state.roomCode === code && this.state.status !== 'idle' && this.state.status !== 'error') return;
     if (this.state.roomCode && this.state.roomCode !== code && this.state.snapshot) {
-      this.update({ error: 'Leave your current room before you join another room.' }); return;
+      this.update({ error: '別のルームに参加する前に、現在のルームを退出してください。' }); return;
     }
     this.closeSocket();
     this.createIntent = false;
@@ -476,7 +476,7 @@ export class MultiplayerClient {
       const keepError = this.state.status === 'error';
       this.closeSocket();
       if (this.leaving) { this.finishLeave(); return; }
-      if (!keepError) this.update({ status: 'reconnecting', error: 'You are offline. We will reconnect when your connection returns.' });
+      if (!keepError) this.update({ status: 'reconnecting', error: 'オフラインです。接続が戻ると自動で再接続します。' });
     } else if (!this.suspended && this.state.status === 'reconnecting') this.connect();
   };
   attachPageLifecycle(page: EventTarget): () => void {

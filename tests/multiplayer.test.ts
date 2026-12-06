@@ -224,7 +224,7 @@ describe('multiplayer connection and command lifecycle', () => {
     client.joinRoom('ABC234'); current().open();
     current().message({ version: 2, type: 'welcome', playerId: 'black-seat', snapshot: snapshot() });
     expect(client.getSnapshot()).toMatchObject({ status: 'error', pending: false });
-    expect(client.getSnapshot().error).toContain('Reload the page');
+    expect(client.getSnapshot().error).toContain('再読み込み');
     expect(current().closed).toBe(true);
     vi.advanceTimersByTime(60_000);
     expect(sockets).toHaveLength(1);
@@ -251,7 +251,7 @@ describe('multiplayer connection and command lifecycle', () => {
     client = new MultiplayerClient(profile, null, () => { throw new Error('Must not connect'); }, () => token);
     client.createRoom();
     expect(client.getSnapshot()).toMatchObject({ status: 'error', pending: false });
-    expect(client.getSnapshot().error).toContain('PartyKit server');
+    expect(client.getSnapshot().error).toContain('オンライン対戦サーバー');
     expect(sockets).toHaveLength(0);
   });
 
@@ -331,7 +331,7 @@ describe('multiplayer connection and command lifecycle', () => {
     client.joinRoom('ABC234'); current().open(); current().reject('room-full');
     expect(current().closed).toBe(true);
     expect(client.getSnapshot()).toMatchObject({ status: 'error', pending: false, playerId: null });
-    expect(client.getSnapshot().error).toContain('two players');
+    expect(client.getSnapshot().error).toContain('満室');
   });
 
   it('exposes the code of each rejected request', () => {
@@ -463,7 +463,7 @@ describe('multiplayer connection and command lifecycle', () => {
   it('stops a server-rejected connection without retrying forever', () => {
     const socket = join(); socket.disconnect(4001);
     expect(client.getSnapshot().status).toBe('error');
-    expect(client.getSnapshot().error).toContain('extra game tabs');
+    expect(client.getSnapshot().error).toContain('他のタブ');
     expect(socket.closed).toBe(true);
   });
 
@@ -471,7 +471,7 @@ describe('multiplayer connection and command lifecycle', () => {
     const socket = join(); socket.sendResult = false; client.move(19);
     expect(client.getSnapshot()).toMatchObject({ status: 'reconnecting', pending: false });
     expect(socket.sent).toHaveLength(1);
-    expect(client.getSnapshot().error).toContain('not sent');
+    expect(client.getSnapshot().error).toContain('送信されませんでした');
   });
 
   it('checks an idle connection with a heartbeat and keeps action errors until the user acts', () => {
@@ -533,7 +533,7 @@ describe('multiplayer connection and command lifecycle', () => {
     const socket = join(); client.move(19); client.setOnline(false);
     expect(socket.closed).toBe(true);
     expect(client.getSnapshot()).toMatchObject({ status: 'reconnecting', pending: false, playerId: 'black-seat' });
-    expect(client.getSnapshot().error).toContain('offline');
+    expect(client.getSnapshot().error).toContain('オフライン');
     expect(vi.getTimerCount()).toBe(0);
     client.move(26); client.ready(); vi.advanceTimersByTime(60_000);
     expect(socket.sent.map(command => command.type)).toEqual(['join', 'move']);
