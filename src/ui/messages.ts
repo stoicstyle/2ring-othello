@@ -1,3 +1,4 @@
+import type { MatchSnapshot } from "../game/protocol";
 import type { MultiplayerState } from "../lib/multiplayer";
 import type { Launch } from "../webmcp/launch";
 import type { Color, OthelloPayload } from "../webmcp/state";
@@ -17,8 +18,8 @@ export const UI_TEXT = {
   youBadge: "あなた",
   newGame: "新しい対局",
   createRoom: "対戦ルーム作成",
-  soundOn: "サウンド ON",
-  soundOff: "サウンド OFF",
+  soundOn: "サウンド オン",
+  soundOff: "サウンド オフ",
   soundMuteAria: "サウンドをオフにする",
   soundUnmuteAria: "サウンドをオンにする",
   boardRegionAria: "オセロ盤",
@@ -34,15 +35,17 @@ export interface StatusBannerInput {
   state: OthelloPayload;
   role: Launch["role"];
   room: MultiplayerState | null;
+  snapshot?: MatchSnapshot | null;
   cpuThinking: boolean;
   invalidJoinCode: boolean;
 }
 
-export function formatStatusBanner({ state, role, room, cpuThinking, invalidJoinCode }: StatusBannerInput): StatusBanner {
+export function formatStatusBanner({ state, role, room, snapshot, cpuThinking, invalidJoinCode }: StatusBannerInput): StatusBanner {
+  const activeSnapshot = snapshot ?? room?.snapshot ?? null;
   if (invalidJoinCode) {
     return { text: "参加URLのルームコードが無効です。URLを確認してください。", tone: "error" };
   }
-  if (state.room.state === "ended" && room?.snapshot?.phase !== "finished") {
+  if (state.room.state === "ended" && activeSnapshot?.phase !== "finished") {
     if (room?.rejection?.code === "room-full") {
       return { text: "このルームは満室です（対戦は2人まで）。", tone: "error" };
     }
@@ -54,23 +57,37 @@ export function formatStatusBanner({ state, role, room, cpuThinking, invalidJoin
   if (state.status === "finished") {
     const { black, white } = state.score;
     const score = `黒 ${black} - 白 ${white}`;
-    if (black === white) return { text: `引き分け（${score}）`, tone: "finished" };
-    const winner: Color = black > white ? "black" : "white";
-    const disconnectNote = room?.snapshot?.result?.reason === "disconnect" ? "・相手が切断" : "";
+    const serverResult = state.room.mode === "viewer" && activeSnapshot?.phase === "finished"
+      ? activeSnapshot.result
+      : null;
+    const reason = serverResult?.reason ?? null;
+    const winner: Color | null = serverResult
+      ? (serverResult.winner === 1 ? "black" : serverResult.winner === 2 ? "white" : null)
+      : (black === white ? null : black > white ? "black" : "white");
+    if (winner === null) {
+      if (reason === "abandoned") return { text: `対局が中断されました（${score}）`, tone: "finished" };
+      return { text: `引き分け（${score}）`, tone: "finished" };
+    }
+    const isMyWin = state.myColor !== null && state.myColor === winner;
+    const reasonNote = reason === "disconnect"
+      ? (isMyWin ? "・相手の切断" : state.myColor !== null ? "・切断により終了" : "・切断による決着")
+      : reason === "surrender"
+        ? (isMyWin ? "・相手の投了" : state.myColor !== null ? "・投了" : "・投了による決着")
+        : "";
     if (state.myColor !== null) {
-      if (state.myColor === winner) {
-        return { text: `あなたの勝ち！（${score}${disconnectNote}）`, tone: "finished" };
+      if (isMyWin) {
+        return { text: `あなたの勝ち！（${score}${reasonNote}）`, tone: "finished" };
       }
       const winnerName = state.room.mode === "cpu" ? "CPU" : "相手";
-      return { text: `${winnerName}の勝ち（${score}）`, tone: "finished" };
+      return { text: `${winnerName}の勝ち（${score}${reasonNote}）`, tone: "finished" };
     }
-    return { text: `${colorLabel(winner)}の勝ち（${score}）`, tone: "finished" };
+    return { text: `${colorLabel(winner)}の勝ち（${score}${reasonNote}）`, tone: "finished" };
   }
   if (room?.status === "reconnecting") {
     return { text: room.error ?? "ルームに再接続しています…", tone: "warning" };
   }
   if (state.room.state === "waiting") {
-    if (room?.snapshot) {
+    if (activeSnapshot) {
       return {
         text: role === "host" ? "視聴者の参加を待っています…" : "配信者の準備を待っています…",
         tone: "waiting",

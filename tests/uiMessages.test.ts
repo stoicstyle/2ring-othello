@@ -65,10 +65,12 @@ function roomState(overrides: Partial<MultiplayerState> = {}): MultiplayerState 
 }
 
 describe("Japanese UI messages", () => {
-  it("uses Glossary-consistent Room Code terminology without forbidden terms", () => {
+  it("uses Glossary-consistent Room Code terminology and Japanese sound labels", () => {
     expect(UI_TEXT.roomCodeLabel).toBe("ルームコード");
     expect(UI_TEXT.roomCodeLabel).not.toContain("ルーム ID");
     expect(UI_TEXT.roomCodeLabel).not.toContain("招待コード");
+    expect(UI_TEXT.soundOn).toBe("サウンド オン");
+    expect(UI_TEXT.soundOff).toBe("サウンド オフ");
   });
 
   it("formats CPU match states including idle, turns, pass, and win/lose/draw", () => {
@@ -180,6 +182,85 @@ describe("Japanese UI messages", () => {
     })).toEqual({
       text: "オフラインです。接続が戻ると自動で再接続します。",
       tone: "warning",
+    });
+  });
+
+  it("uses authoritative server winner and reason for Viewer Match disconnect, surrender, and abandoned finishes", () => {
+    const tiedDisconnectSnap = makeSnapshot({
+      phase: "finished",
+      turn: null,
+      endedAt: 2,
+      result: { winner: 1, reason: "disconnect" },
+    });
+    const tiedHost = projectRoom({ code: "ABC234", snapshot: tiedDisconnectSnap, playerId: "host", lost: false, origin: "https://othello.example" }).payload;
+    expect(formatStatusBanner({
+      state: tiedHost,
+      role: "host",
+      room: roomState({ snapshot: tiedDisconnectSnap, playerId: "host" }),
+      cpuThinking: false,
+      invalidJoinCode: false,
+    })).toEqual({
+      text: "あなたの勝ち！（黒 2 - 白 2・相手の切断）",
+      tone: "finished",
+    });
+
+    const trailingBoard = createBoard();
+    trailingBoard[0] = 2;
+    trailingBoard[1] = 2;
+    const trailingDisconnectSnap = makeSnapshot({
+      phase: "finished",
+      turn: null,
+      endedAt: 2,
+      board: trailingBoard,
+      rules: { ...projectRulesGame(createRulesGame("classic")), board: trailingBoard, turn: null },
+      result: { winner: 1, reason: "disconnect" },
+    });
+    const trailingHost = projectRoom({ code: "ABC234", snapshot: trailingDisconnectSnap, playerId: "host", lost: false, origin: "https://othello.example" }).payload;
+    expect(formatStatusBanner({
+      state: trailingHost,
+      role: "host",
+      room: roomState({ snapshot: trailingDisconnectSnap, playerId: "host" }),
+      cpuThinking: false,
+      invalidJoinCode: false,
+    })).toEqual({
+      text: "あなたの勝ち！（黒 2 - 白 4・相手の切断）",
+      tone: "finished",
+    });
+
+    const surrenderSnap = makeSnapshot({
+      phase: "finished",
+      turn: null,
+      endedAt: 2,
+      result: { winner: 2, reason: "surrender" },
+    });
+    const surrenderHost = projectRoom({ code: "ABC234", snapshot: surrenderSnap, playerId: "host", lost: false, origin: "https://othello.example" }).payload;
+    expect(formatStatusBanner({
+      state: surrenderHost,
+      role: "host",
+      room: roomState({ snapshot: surrenderSnap, playerId: "host" }),
+      cpuThinking: false,
+      invalidJoinCode: false,
+    })).toEqual({
+      text: "相手の勝ち（黒 2 - 白 2・投了）",
+      tone: "finished",
+    });
+
+    const abandonedSnap = makeSnapshot({
+      phase: "finished",
+      turn: null,
+      endedAt: 2,
+      result: { winner: null, reason: "abandoned" },
+    });
+    const abandonedHost = projectRoom({ code: "ABC234", snapshot: abandonedSnap, playerId: "host", lost: false, origin: "https://othello.example" }).payload;
+    expect(formatStatusBanner({
+      state: abandonedHost,
+      role: "host",
+      room: roomState({ snapshot: abandonedSnap, playerId: "host" }),
+      cpuThinking: false,
+      invalidJoinCode: false,
+    })).toEqual({
+      text: "対局が中断されました（黒 2 - 白 2）",
+      tone: "finished",
     });
   });
 

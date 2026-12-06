@@ -151,7 +151,7 @@ export default function Shell({ launch }: { launch: Launch }) {
   const legal = useMemo(() => state.legalMoves.map(squareToIndex), [state.legalMoves]);
   const board = useMemo(() => Array.from(state.board, (cell) => (cell === "B" ? 1 : cell === "W" ? 2 : 0)), [state.board]);
   const invalidJoinCode = launch.role === "viewer" && launch.roomCode === null && session !== null && snapshot === null && !room?.error;
-  const status = formatStatusBanner({ state, role: launch.role, room, cpuThinking: game.busy, invalidJoinCode });
+  const status = formatStatusBanner({ state, role: launch.role, room, snapshot, cpuThinking: game.busy, invalidJoinCode });
 
   return (
     <main className="shell" data-role={launch.role} data-status={state.status} data-room-state={state.room.state}>
